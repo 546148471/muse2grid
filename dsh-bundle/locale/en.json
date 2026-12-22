@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Muse2Grid MCP",
+    "description": "Connects DSH to the private Muse2Grid fork as an MCP server. Exposes muse_chat, muse_image, muse_video, muse_task and muse_status for offloading heavy generation to your Muse account pool. Requires the local Muse2Grid server on 127.0.0.1:18610 and imported Muse cookies."
+  }
+}

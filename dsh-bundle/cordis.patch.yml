@@ -1,0 +1,12 @@
+- insert:
+    - id: mcp-muse2grid
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: muse2grid
+        transport: stdio
+        command: /Users/mac/Desktop/dsh/release/muse2grid/dsh-bundle/run-mcp.sh
+        args: []
+        toolCallTimeoutMs: 600000
+        startupTimeoutMs: 30000
+        failOnStartupError: false
+        toolLoading: on-demand
