@@ -1,10 +1,25 @@
+# dsh-muse2grid bundle layer.
+#
+# The MCP command is resolved relative to this file's directory (the loader
+# exposes it as `baseUrl` to !!js expressions), so the bundle carries no
+# machine-specific absolute path and can be installed on any device.
+# The fallback covers loaders whose baseUrl is the profile directory.
+# run-mcp.sh then locates the muse2grid checkout (MUSE2GRID_HOME,
+# ~/.dsh/muse2grid-home pointer file, or a sibling checkout layout)
+# and auto-starts the backend if it is not already running.
 - insert:
     - id: mcp-muse2grid
       name: '@deepseek-ai/dsh-mcp-client'
       config:
         serverName: muse2grid
         transport: stdio
-        command: /Users/mac/Desktop/dsh/release/muse2grid/dsh-bundle/run-mcp.sh
+        command: !!js >-
+          (() => { const fs = process.getBuiltinModule('node:fs');
+          const url = process.getBuiltinModule('node:url');
+          for (const c of ['./run-mcp.sh', './node_modules/dsh-muse2grid/run-mcp.sh']) {
+          const p = url.fileURLToPath(new URL(c, baseUrl));
+          if (fs.existsSync(p)) return p; }
+          return url.fileURLToPath(new URL('./run-mcp.sh', baseUrl)); })()
         args: []
         toolCallTimeoutMs: 600000
         startupTimeoutMs: 30000

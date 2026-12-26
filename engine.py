@@ -414,7 +414,6 @@ class MuseEngine:
                 "--autoplay-policy=no-user-gesture-required",
                 "--window-size=1280,820" if visible_browser else "--window-size=1440,2400",
                 f"--remote-debugging-port={self.cfg.cdp_port}",
-                "--remote-allow-origins=*",
                 f"--user-data-dir={self.cfg.profile_dir}",
                 "about:blank",
             ]

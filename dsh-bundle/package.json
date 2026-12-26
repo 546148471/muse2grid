@@ -1,6 +1,6 @@
 {
   "name": "dsh-muse2grid",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Muse2Grid MCP bridge (private fork of wispeldev/muse2grid) for DSH",
   "type": "module",

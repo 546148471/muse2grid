@@ -22,3 +22,9 @@ tray_rs/target/
 Thumbs.db
 .vscode/
 .idea/
+
+# Account pool / bridge state & keys (public fork: never commit)
+accounts.json
+pc_bridge.json
+*.pem
+*.key
