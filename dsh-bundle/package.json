@@ -2,7 +2,7 @@
   "name": "dsh-muse2grid",
   "version": "1.1.0",
   "private": true,
-  "description": "Muse2Grid MCP bridge (private fork of wispeldev/muse2grid) for DSH",
+  "description": "把 Muse 额度变成 DSH 的生图/生视频 MCP 工具（私有 fork）(Muse quota as DSH MCP image/video tools, private fork of wispeldev/muse2grid)",
   "type": "module",
   "exports": { "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },
   "files": ["cordis.patch.yml", "run-mcp.sh", "locale/*.json", "docs", "icon.svg", "UPSTREAM-SYNC.md"],
