@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-mcp.txt
+      - name: Syntax check (Python + bundle launcher)
+        run: |
+          python -m compileall -q *.py tests tools
+          bash -n dsh-bundle/run-mcp.sh
+      - name: Regression guard - CDP must not allow any origin
+        run: '! grep -n "remote-allow-origins" engine.py'
+      - name: Secret scan (tracked files)
+        run: '! git grep -nE "BEGIN [A-Z ]*PRIVATE KEY" -- .'
+      # Curated offline subset, verified green 2026-12-26. The full tests/
+      # tree is not CI-ready upstream (script-style files that parse argv at
+      # import, plus pre-existing failures, e.g. test_quota_localization);
+      # expand this list as those are fixed.
+      - name: Offline unit tests (curated subset)
+        env:
+          MUSE2API_HOME: ${{ runner.temp }}/muse2grid-home
+          MUSE2API_AUTO_UPDATE: "0"
+        # One process per module: the modules share app-level state and
+        # pollute each other when run in a single unittest invocation.
+        run: |
+          for m in test_account_proxy test_anthropic_messages \
+                   test_generation_queue test_process_reaping \
+                   test_version_reporting; do
+            echo "== $m"
+            python -m unittest "tests.$m"
+          done
