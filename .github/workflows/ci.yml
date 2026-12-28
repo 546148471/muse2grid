@@ -14,12 +14,13 @@ concurrency:
 
 jobs:
   test:
-    # macos-latest is the actual deployment platform (DSH launcher);
+    # macos-15 is the actual deployment platform (DSH launcher);
+    # pinned label: macos-latest runners queued >20m and were cancelled 2026-12-28.
     # ubuntu keeps the upstream-style Linux coverage.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
