@@ -1508,9 +1508,49 @@ def _record_generation_failure(cur_acc: dict, exc: Exception) -> Exception:
 
 
 # ------------------------- -------------------------
+_HEALTH_IDENTITY: dict[str, Any] | None = None
+
+
+def _health_identity() -> dict[str, Any]:
+    """Cached service identity for /healthz (fork bundle 1.2.0).
+
+    Lets the DSH launcher tell a current muse2grid backend apart from a
+    stale one or an unrelated process squatting on the port, without
+    killing anything: it only warns on mismatch.
+    """
+    global _HEALTH_IDENTITY
+    if _HEALTH_IDENTITY is not None:
+        return _HEALTH_IDENTITY
+    version = ""
+    bundle_version = ""
+    commit = os.environ.get("MUSE2API_BUILD_SHA", "").strip()
+    try:
+        with open(os.path.join(BASE_DIR, "version.json"), encoding="utf-8") as f:
+            version = str(json.load(f).get("version") or "")
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(BASE_DIR, "dsh-bundle", "package.json"), encoding="utf-8") as f:
+            bundle_version = str(json.load(f).get("version") or "")
+    except Exception:
+        pass
+    if not commit and os.path.exists(os.path.join(BASE_DIR, ".git")):
+        try:
+            out = subprocess.run(
+                ["git", "-c", f"safe.directory={BASE_DIR}", "rev-parse", "HEAD"],
+                cwd=BASE_DIR, capture_output=True, text=True, timeout=5)
+            if out.returncode == 0:
+                commit = out.stdout.strip()
+        except Exception:
+            pass
+    _HEALTH_IDENTITY = {"service": "muse2grid", "version": version,
+                        "bundle_version": bundle_version, "commit": commit}
+    return _HEALTH_IDENTITY
+
+
 @app.get("/healthz")
 def healthz():
-    return {"status": "ok", "time": int(time.time())}
+    return {"status": "ok", "time": int(time.time()), **_health_identity()}
 
 
 @app.get("/readyz")
@@ -3598,7 +3638,10 @@ def get_keepalive_status(_=Depends(auth)):
 
 
 # ------------------------- -------------------------
-REPO_SLUG = os.environ.get("MUSE2API_REPOSITORY", "wispeldev/muse2grid")
+# Fork divergence (bundle 1.2.0): in-app check/upgrade must target this
+# fork, never upstream -- an upstream upgrade would overwrite the local
+# divergences registered in dsh-bundle/UPSTREAM-SYNC.md.
+REPO_SLUG = os.environ.get("MUSE2API_REPOSITORY", "546148471/muse2grid")
 if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", REPO_SLUG):
     raise ValueError("Invalid MUSE2API_REPOSITORY")
 REPO_REF = os.environ.get("MUSE2API_REPO_REF", "main")

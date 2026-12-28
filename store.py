@@ -84,6 +84,9 @@ def _write(path: str, obj):
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d)
     try:
+        # accounts.json holds session cookies: pin 0600 explicitly instead
+        # of relying on mkstemp's default mode (fork bundle 1.2.0).
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(obj, f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)

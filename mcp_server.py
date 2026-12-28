@@ -15,14 +15,16 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 import time
 import uuid
 import zipfile
 import zlib
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
 
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
@@ -107,7 +109,7 @@ INSTRUCTIONS = (
     "3. PARALLELISM: Up to 6 simultaneous Muse accounts (use 4 in one project if another needs 2). Call muse_chat ONCE with prompts=[...] or prompts_file (up to 100 queued items processed at max_parallel=4..6) and save_path per item, or muse_image ONCE with prompts=[...]. Never split into tiny 4-item waves or issue multiple wait_seconds>0 calls in one turn.\n"
     "4. POLLING & TIMEOUTS: Hard host MCP timeout is 180s; wait_seconds caps at 150s (defaults: chat=150s, image=120s, task=150s). Never rapid-poll muse_task with small wait_seconds — batch jobs with save_path and let wait_seconds finish internally; only if still running, wait via schedule (60s chat/image, 120s video), then call muse_task(wait_seconds=150) once.\n"
     "5. Do NOT read_file generated images or syntax_ok=True code unless visual QA or targeted edits are needed.\n"
-    "6. If retryable is false (server_offline, no_runnable_accounts, content_refused), stop and inform the user in one sentence."
+    "6. If retryable is false (server_offline after one auto-start retry, no_runnable_accounts, content_refused), stop and inform the user in one sentence."
 )
 
 mcp = FastMCP("muse", instructions=INSTRUCTIONS)
@@ -210,6 +212,73 @@ def _classify_http_error(status: int, body_text: str) -> dict[str, Any]:
     return {"ok": False, "code": f"http_{status}", "retryable": status >= 500, "error": msg}
 
 
+# --- Backend auto-start on connection refusal (fork bundle 1.2.0) ---
+# The launcher normally starts the backend, but if it dies mid-session the
+# MCP used to report a non-retryable server_offline and wait for a human.
+# Now a ConnectError triggers exactly one local auto-start + retry.
+_AUTOSTART_TRIED = False
+
+
+def _offline_error() -> dict[str, Any]:
+    return {
+        "ok": False,
+        "code": "server_offline",
+        "retryable": False,
+        "error": f"Muse2Grid server ({MUSE2API_URL}) is offline (auto-start attempted once). Start it via the system tray or: python -m uvicorn app:app --host 127.0.0.1 --port 18610; log: {Path(tempfile.gettempdir()) / 'muse2grid-backend.log'}",
+    }
+
+
+async def _try_autostart_backend() -> bool:
+    """Start a local backend once; return True when /healthz answers."""
+    global _AUTOSTART_TRIED
+    if _AUTOSTART_TRIED or os.environ.get("MUSE2GRID_NO_AUTOSTART") == "1":
+        return False
+    _AUTOSTART_TRIED = True
+    parsed = urlparse(MUSE2API_URL)
+    host = parsed.hostname or ""
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    port = parsed.port or 18610
+    bind = "::1" if host == "::1" else "127.0.0.1"
+    candidates = [MUSE2API_HOME / ".venv" / "bin" / "python",
+                  MUSE2API_HOME / ".venv" / "Scripts" / "python.exe"]
+    python = next((str(c) for c in candidates if c.is_file()), sys.executable)
+    log_path = Path(tempfile.gettempdir()) / "muse2grid-backend.log"
+    try:
+        if log_path.is_file() and log_path.stat().st_size > 5 * 1024 * 1024:
+            log_path.replace(log_path.with_suffix(".log.1"))
+    except OSError:
+        pass
+    env = dict(os.environ)
+    env.setdefault("MUSE2API_REPOSITORY", "546148471/muse2grid")
+    env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost,::1"
+    try:
+        with open(log_path, "ab") as log_f:
+            proc = subprocess.Popen(
+                [python, "-m", "uvicorn", "app:app", "--host", bind, "--port", str(port)],
+                cwd=str(MUSE2API_HOME), env=env, stdin=subprocess.DEVNULL,
+                stdout=log_f, stderr=subprocess.STDOUT,
+                start_new_session=(os.name == "posix"))
+        (Path(tempfile.gettempdir()) / "muse2grid-backend.pid").write_text(str(proc.pid))
+    except OSError as exc:
+        log.warning("Backend auto-start failed to spawn: %s", exc)
+        return False
+    log.warning("Backend was offline; auto-started pid %s on %s:%s, waiting for /healthz",
+                proc.pid, bind, port)
+    async with httpx.AsyncClient(base_url=MUSE2API_URL, trust_env=False,
+                                 timeout=httpx.Timeout(connect=2.0, read=2.0, write=2.0, pool=2.0)) as probe:
+        for _ in range(30):
+            try:
+                resp = await probe.get("/healthz")
+                if resp.status_code == 200:
+                    return True
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(0.5)
+    log.warning("Auto-started backend still not answering; log tail: %s", log_path)
+    return False
+
+
 async def _api_request(
     client: httpx.AsyncClient,
     method: str,
@@ -223,12 +292,16 @@ async def _api_request(
     try:
         resp = await client.request(method, path, json=json_body, headers=_auth_headers(extra_headers))
     except httpx.ConnectError:
-        return None, {
-            "ok": False,
-            "code": "server_offline",
-            "retryable": False,
-            "error": f"Muse2Grid server ({MUSE2API_URL}) is offline. Start it via the system tray or: python -m uvicorn app:app --host 127.0.0.1 --port 18610",
-        }
+        # Connection refused means the request never reached the backend,
+        # so one auto-start + retry cannot duplicate work.
+        if await _try_autostart_backend():
+            try:
+                resp = await client.request(method, path, json=json_body,
+                                            headers=_auth_headers(extra_headers))
+                return resp, None
+            except httpx.HTTPError:
+                pass
+        return None, _offline_error()
     except httpx.TimeoutException as exc:
         return None, {
             "ok": False,
@@ -1172,10 +1245,14 @@ async def _stream_chat_worker(
                             chunks.append(str(delta))
                             state["chars_so_far"] += len(delta)
             except httpx.ConnectError:
-                state.update({
-                    "status": "failed", "ok": False, "code": "server_offline", "retryable": False,
-                    "error": f"Muse2Grid server ({MUSE2API_URL}) is offline. Start it via the system tray or: python -m uvicorn app:app --host 127.0.0.1 --port 18610",
-                })
+                # Auto-start once; the stream itself is not replayed here,
+                # so report retryable when the backend is back up.
+                restarted = await _try_autostart_backend()
+                err = _offline_error()
+                if restarted:
+                    err = {**err, "retryable": True,
+                           "error": "Muse2Grid backend was offline and has been auto-started; retry the request once."}
+                state.update({"status": "failed", **err})
                 return
             except httpx.ReadTimeout:
                 state.update({

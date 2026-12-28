@@ -17,7 +17,7 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
 
 Write-Host "Installing dependencies..."
 & .\.venv\Scripts\python.exe -m pip install --upgrade pip --quiet
-& .\.venv\Scripts\pip.exe install -r requirements.txt -r requirements-mcp.txt --quiet
+if (Test-Path "requirements-lock.txt") { & .\.venv\Scripts\pip.exe install -r requirements-lock.txt --quiet } else { & .\.venv\Scripts\pip.exe install -r requirements.txt -r requirements-mcp.txt --quiet }
 
 if (-not (Test-Path ".env")) {
     $bytes = New-Object byte[] 24
@@ -26,7 +26,7 @@ if (-not (Test-Path ".env")) {
     $tpl = Get-Content ".env.example" -Raw
     $tpl = $tpl -replace "m2a_change_me_to_a_strong_secret_key", $key
     Set-Content -Path ".env" -Value $tpl -Encoding UTF8
-    Write-Host "Created .env with a newly generated API Key: $key" -ForegroundColor Cyan
+    Write-Host "Created .env with a newly generated API Key (stored in .env; not printed)." -ForegroundColor Cyan
 } else {
     Write-Host ".env already exists (kept unchanged)." -ForegroundColor Yellow
 }

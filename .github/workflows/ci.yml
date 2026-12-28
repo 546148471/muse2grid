@@ -14,7 +14,13 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # macos-latest is the actual deployment platform (DSH launcher);
+    # ubuntu keeps the upstream-style Linux coverage.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -22,19 +28,41 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install dependencies
-        run: pip install -r requirements.txt -r requirements-mcp.txt
+          cache-dependency-path: requirements-lock.txt
+      - name: Install dependencies (locked)
+        run: pip install -r requirements-lock.txt
       - name: Syntax check (Python + bundle launcher)
         run: |
           python -m compileall -q *.py tests tools
-          bash -n dsh-bundle/run-mcp.sh
+          bash -n dsh-bundle/run-mcp.sh dsh-bundle/bootstrap.sh setup.sh
+      - name: Shell checks (bootstrap dry-run, bundle whitelist)
+        run: |
+          out="$(bash dsh-bundle/bootstrap.sh --dry-run "$RUNNER_TEMP/muse2grid-bootstrap-check")"
+          echo "$out"
+          echo "$out" | grep -q "git clone https://github.com/546148471/muse2grid.git"
+          echo "$out" | grep -q "dry-run only"
+          test ! -e "$RUNNER_TEMP/muse2grid-bootstrap-check"
+          python - <<'PY'
+          import glob, json, pathlib
+          pkg = json.loads(pathlib.Path("dsh-bundle/package.json").read_text())
+          for entry in pkg["files"]:
+              hits = glob.glob(str(pathlib.Path("dsh-bundle") / entry))
+              assert hits, f"files whitelist entry matches nothing: {entry}"
+          assert "README.md" in pkg["files"] and "bootstrap.sh" in pkg["files"]
+          print("bundle", pkg["version"], "whitelist ok:", pkg["files"])
+          PY
       - name: Regression guard - CDP must not allow any origin
         run: '! grep -n "remote-allow-origins" engine.py'
+      - name: Regression guard - update source defaults to this fork
+        run: |
+          grep -q 'os.environ.get("MUSE2API_REPOSITORY", "546148471/muse2grid")' app.py
+          grep -q '"repo": "https://github.com/546148471/muse2grid"' version.json
       - name: Secret scan (tracked files)
         run: '! git grep -nE "BEGIN [A-Z ]*PRIVATE KEY" -- .'
-      # Curated offline subset, verified green 2026-12-26. The full tests/
-      # tree is not CI-ready upstream (script-style files that parse argv at
-      # import, plus pre-existing failures, e.g. test_quota_localization);
+      # Curated offline subset, verified green 2026-12-26, plus the fork
+      # bundle regressions (2026-12-28). The full tests/ tree is not
+      # CI-ready upstream (script-style files that parse argv at import,
+      # plus pre-existing failures, e.g. test_quota_localization);
       # expand this list as those are fixed.
       - name: Offline unit tests (curated subset)
         env:
@@ -44,8 +72,8 @@ jobs:
         # pollute each other when run in a single unittest invocation.
         run: |
           for m in test_account_proxy test_anthropic_messages \
-                   test_generation_queue test_process_reaping \
-                   test_version_reporting; do
+                   test_fork_bundle test_generation_queue \
+                   test_process_reaping test_version_reporting; do
             echo "== $m"
             python -m unittest "tests.$m"
           done

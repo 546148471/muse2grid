@@ -147,7 +147,7 @@ async def _run_stdio_checks() -> None:
                     print(f"CHAT_STREAM_HANDOFF_OK (instant): {ch2_json}")
 
     # 3. Offline server test (retryable: false)
-    offline_env = {**env, "MUSE2API_URL": "http://127.0.0.1:18699"}
+    offline_env = {**env, "MUSE2API_URL": "http://127.0.0.1:18699", "MUSE2GRID_NO_AUTOSTART": "1"}
     off_params = StdioServerParameters(command=python_exe, args=["-u", server_script], env=offline_env)
     async with stdio_client(off_params) as (read, write):
         async with ClientSession(read, write) as session:
